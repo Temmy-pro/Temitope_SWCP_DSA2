@@ -1,19 +1,24 @@
+import { DomainError } from './errors.js';
+
 export class Queue {
   #head = null;
   #tail = null;
   #size = 0;
 
   enqueue(value) {
-    const node = { value, next: null };
+    if (value === null || value === undefined) {
+      throw new DomainError('Queue values cannot be null or undefined.', 'VALIDATION');
+    }
 
+    const node = { value, next: null };
     if (this.#tail === null) {
       this.#head = node;
     } else {
       this.#tail.next = node;
     }
-
     this.#tail = node;
     this.#size += 1;
+    return this.#size;
   }
 
   dequeue() {
@@ -24,11 +29,9 @@ export class Queue {
     const value = this.#head.value;
     this.#head = this.#head.next;
     this.#size -= 1;
-
     if (this.#head === null) {
       this.#tail = null;
     }
-
     return value;
   }
 

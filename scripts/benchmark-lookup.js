@@ -1,34 +1,33 @@
 import { performance } from 'node:perf_hooks';
-import { newId, newReference } from '../src/domain/ids.js';
 
 const BOOKINGS = 100_000;
 const LOOKUPS = 500;
-const bookings = [];
-const bookingsByReference = new Map();
+const bookings = Array.from({ length: BOOKINGS }, (_, index) => ({
+  reference: `REF-${String(index).padStart(6, '0')}`,
+}));
+const bookingsByReference = new Map(
+  bookings.map((booking) => [booking.reference, booking]),
+);
+const targetReference = bookings[bookings.length - 1].reference;
 
-for (let index = 0; index < BOOKINGS; index += 1) {
-  const booking = { id: newId(), reference: newReference(), attendeeName: `Attendee ${index}` };
-  bookings.push(booking);
-  bookingsByReference.set(booking.reference, booking);
+let mapResult;
+const mapStart = performance.now();
+for (let index = 0; index < LOOKUPS; index += 1) {
+  mapResult = bookingsByReference.get(targetReference);
+}
+const mapMilliseconds = performance.now() - mapStart;
+
+let arrayResult;
+const arrayStart = performance.now();
+for (let index = 0; index < LOOKUPS; index += 1) {
+  arrayResult = bookings.find((booking) => booking.reference === targetReference);
+}
+const arrayMilliseconds = performance.now() - arrayStart;
+
+if (!mapResult || !arrayResult || mapResult !== arrayResult) {
+  throw new Error('Lookup methods did not return the same booking.');
 }
 
-const targets = Array.from({ length: LOOKUPS }, (_, index) => {
-  return bookings[index * Math.floor(BOOKINGS / LOOKUPS)].reference;
-});
-
-function timeLookups(lookup) {
-  const start = performance.now();
-  for (const reference of targets) {
-    lookup(reference);
-  }
-  return performance.now() - start;
-}
-
-const arrayFindMs = timeLookups((reference) => {
-  return bookings.find((booking) => booking.reference === reference);
-});
-const mapGetMs = timeLookups((reference) => bookingsByReference.get(reference));
-
-console.log(`Bookings: ${BOOKINGS.toLocaleString()} | Lookups: ${LOOKUPS.toLocaleString()}`);
-console.log(`Array.find: ${arrayFindMs.toFixed(3)} ms`);
-console.log(`Map.get:    ${mapGetMs.toFixed(3)} ms`);
+console.log(`Bookings: ${BOOKINGS.toLocaleString()} | lookups: ${LOOKUPS}`);
+console.log(`Map.get:    ${mapMilliseconds.toFixed(3)} ms`);
+console.log(`Array.find: ${arrayMilliseconds.toFixed(3)} ms`);

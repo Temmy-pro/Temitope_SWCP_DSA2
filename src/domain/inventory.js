@@ -2,194 +2,181 @@ import { DomainError } from './errors.js';
 import { newId, newReference } from './ids.js';
 import { Queue } from './waitlistQueue.js';
 
-const MAX_TICKETS_PER_BOOKING = 10;
-
-function requireRecord(value, label) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new DomainError(`${label} must be an object.`);
-  }
-}
-
-function requireNonEmptyString(value, label) {
-  if (typeof value !== 'string' || value.trim().length === 0) {
-    throw new DomainError(`${label} must be a non-empty string.`);
-  }
-
-  return value.trim();
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function requireStore(store) {
   if (
-    store === null ||
-    typeof store !== 'object' ||
-    !(store.events instanceof Map) ||
-    !(store.bookingsByReference instanceof Map)
+    !isRecord(store)
+    || !(store.events instanceof Map)
+    || !(store.tiers instanceof Map)
+    || !(store.bookings instanceof Map)
+    || !(store.bookingsByReference instanceof Map)
+    || !(store.waitlists instanceof Map)
   ) {
-    throw new DomainError('A valid store is required.');
+    throw new DomainError('A valid inventory store is required.', 'VALIDATION');
+  }
+}
+
+function requireText(value, field) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new DomainError(`${field} must be a non-empty string.`, 'VALIDATION');
+  }
+  return value.trim();
+}
+
+function requireInteger(value, field, minimum) {
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new DomainError(`${field} must be a whole number of at least ${minimum}.`, 'VALIDATION');
+  }
+}
+
+function requireInputObject(value, field) {
+  if (!isRecord(value)) {
+    throw new DomainError(`${field} must be an object.`, 'VALIDATION');
   }
 }
 
 function requireEvent(store, eventId) {
-  const event = store.events.get(requireNonEmptyString(eventId, 'eventId'));
+  requireText(eventId, 'eventId');
+  const event = store.events.get(eventId);
   if (!event) {
-    throw new DomainError('Event not found.', 'NOT_FOUND');
+    throw new DomainError(`Event ${eventId} was not found.`, 'NOT_FOUND');
   }
-
   return event;
 }
 
-function requireTier(event, tierId) {
-  const tier = event.tiers.get(requireNonEmptyString(tierId, 'tierId'));
-  if (!tier) {
-    throw new DomainError('Ticket tier not found.', 'NOT_FOUND');
+function requireTier(store, eventId, tierId) {
+  requireText(tierId, 'tierId');
+  const tier = store.tiers.get(tierId);
+  if (!tier || tier.eventId !== eventId) {
+    throw new DomainError(`Ticket tier ${tierId} was not found for this event.`, 'NOT_FOUND');
   }
-
   return tier;
-}
-
-function createUniqueReference(store) {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    const reference = newReference();
-    if (!store.bookingsByReference.has(reference)) {
-      return reference;
-    }
-  }
-
-  throw new DomainError('Could not generate a unique booking reference.', 'ID_GENERATION');
 }
 
 export function createStore() {
   return {
     events: new Map(),
-    bookingsByReference: new Map()
+    tiers: new Map(),
+    bookings: new Map(),
+    bookingsByReference: new Map(),
+    waitlists: new Map(),
   };
 }
 
 export function createEvent(store, details) {
   requireStore(store);
-  requireRecord(details, 'Event details');
+  requireInputObject(details, 'Event details');
+  const name = requireText(details.name, 'name');
 
-  const event = {
-    id: newId(),
-    name: requireNonEmptyString(details.name, 'Event name'),
-    tiers: new Map()
-  };
-
+  const event = { id: newId(), name };
   store.events.set(event.id, event);
   return event;
 }
 
 export function addTier(store, eventId, details) {
   requireStore(store);
-  requireRecord(details, 'Tier details');
-
   const event = requireEvent(store, eventId);
-  const name = requireNonEmptyString(details.name, 'Tier name');
-  const { capacity, priceCents } = details;
-
-  if (!Number.isSafeInteger(capacity) || capacity < 1) {
-    throw new DomainError('Tier capacity must be a positive whole number.');
-  }
-  if (!Number.isSafeInteger(priceCents) || priceCents < 0) {
-    throw new DomainError('priceCents must be a non-negative whole number of cents.');
-  }
+  requireInputObject(details, 'Tier details');
+  const name = requireText(details.name, 'name');
+  requireInteger(details.priceCents, 'priceCents', 0);
+  requireInteger(details.capacity, 'capacity', 1);
 
   const tier = {
     id: newId(),
+    eventId: event.id,
     name,
-    capacity,
-    available: capacity,
-    priceCents,
-    waitlist: new Queue()
+    priceCents: details.priceCents,
+    capacity: details.capacity,
+    sold: 0,
   };
-
-  event.tiers.set(tier.id, tier);
+  store.tiers.set(tier.id, tier);
   return tier;
 }
 
 export function bookTickets(store, details) {
   requireStore(store);
-  requireRecord(details, 'Booking details');
-
+  requireInputObject(details, 'Booking details');
   const event = requireEvent(store, details.eventId);
-  const tier = requireTier(event, details.tierId);
-  const attendeeName = requireNonEmptyString(details.attendeeName, 'Attendee name');
-  const { quantity } = details;
-
-  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > MAX_TICKETS_PER_BOOKING) {
-    throw new DomainError(`quantity must be a whole number from 1 to ${MAX_TICKETS_PER_BOOKING}.`);
-  }
-  if (quantity > tier.available) {
-    throw new DomainError('Not enough tickets are available.', 'SOLD_OUT');
+  const tier = requireTier(store, event.id, details.tierId);
+  const attendeeName = requireText(details.attendeeName, 'attendeeName');
+  requireInteger(details.quantity, 'quantity', 1);
+  if (details.quantity > 10) {
+    throw new DomainError('A booking can contain at most 10 tickets.', 'VALIDATION');
   }
 
-  const totalCents = tier.priceCents * quantity;
-  if (!Number.isSafeInteger(totalCents)) {
-    throw new DomainError('Booking total exceeds the safe whole-cent range.');
+  const available = tier.capacity - tier.sold;
+  if (available < details.quantity) {
+    throw new DomainError(
+      `Only ${available} ticket(s) remain in ${tier.name}.`,
+      'SOLD_OUT',
+    );
   }
 
-  const reference = createUniqueReference(store);
+  let reference = newReference();
+  while (store.bookingsByReference.has(reference)) {
+    reference = newReference();
+  }
+
   const booking = {
     id: newId(),
     reference,
     eventId: event.id,
     tierId: tier.id,
     attendeeName,
-    quantity,
-    totalCents,
-    status: 'confirmed'
+    quantity: details.quantity,
+    status: 'CONFIRMED',
   };
 
-  tier.available -= quantity;
-  store.bookingsByReference.set(reference, booking);
+  tier.sold += booking.quantity;
+  store.bookings.set(booking.id, booking);
+  store.bookingsByReference.set(booking.reference, booking);
   return booking;
 }
 
 export function cancelBooking(store, reference) {
   requireStore(store);
-  const bookingReference = requireNonEmptyString(reference, 'reference');
-  const booking = store.bookingsByReference.get(bookingReference);
-
+  requireText(reference, 'reference');
+  const booking = store.bookingsByReference.get(reference);
   if (!booking) {
-    throw new DomainError('Booking not found.', 'NOT_FOUND');
+    throw new DomainError(`Booking ${reference} was not found.`, 'NOT_FOUND');
   }
-  if (booking.status === 'cancelled') {
-    throw new DomainError('Booking has already been cancelled.', 'ALREADY_CANCELLED');
+  if (booking.status === 'CANCELLED') {
+    throw new DomainError(`Booking ${reference} has already been cancelled.`, 'ALREADY_CANCELLED');
   }
 
-  const event = requireEvent(store, booking.eventId);
-  const tier = requireTier(event, booking.tierId);
+  const tier = store.tiers.get(booking.tierId);
+  if (!tier) {
+    throw new DomainError('The booking ticket tier was not found.', 'NOT_FOUND');
+  }
 
-  booking.status = 'cancelled';
-  tier.available += booking.quantity;
+  booking.status = 'CANCELLED';
+  tier.sold -= booking.quantity;
   return booking;
 }
 
 export function findBookingByReference(store, reference) {
   requireStore(store);
-  const bookingReference = requireNonEmptyString(reference, 'reference');
-  return store.bookingsByReference.get(bookingReference) ?? null;
+  requireText(reference, 'reference');
+  return store.bookingsByReference.get(reference);
 }
 
 export function joinWaitlist(store, details) {
   requireStore(store);
-  requireRecord(details, 'Waitlist details');
-
+  requireInputObject(details, 'Waitlist details');
   const event = requireEvent(store, details.eventId);
-  const tier = requireTier(event, details.tierId);
-  const attendeeName = requireNonEmptyString(details.attendeeName, 'Attendee name');
+  const tier = requireTier(store, event.id, details.tierId);
+  const attendeeName = requireText(details.attendeeName, 'attendeeName');
 
-  if (tier.available > 0) {
-    throw new DomainError('The ticket tier is not sold out.', 'NOT_SOLD_OUT');
+  let queue = store.waitlists.get(tier.id);
+  if (!queue) {
+    queue = new Queue();
+    store.waitlists.set(tier.id, queue);
   }
 
-  const entry = {
-    id: newId(),
-    eventId: event.id,
-    tierId: tier.id,
-    attendeeName
-  };
-
-  tier.waitlist.enqueue(entry);
+  const entry = { id: newId(), eventId: event.id, tierId: tier.id, attendeeName };
+  queue.enqueue(entry);
   return entry;
 }
