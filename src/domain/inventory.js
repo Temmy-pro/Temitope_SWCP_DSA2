@@ -26,6 +26,28 @@ function requireText(value, field) {
   return value.trim();
 }
 
+function requireIsoDate(value, field = 'date') {
+  if (
+    typeof value !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)?$/.test(value)
+    || !Number.isFinite(Date.parse(value))
+  ) {
+    throw new DomainError(`${field} must be a valid ISO date.`, 'VALIDATION');
+  }
+
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  const parsedDate = new Date(0);
+  parsedDate.setUTCHours(0, 0, 0, 0);
+  parsedDate.setUTCFullYear(year, month - 1, day);
+  if (
+    parsedDate.getUTCFullYear() !== year
+    || parsedDate.getUTCMonth() !== month - 1
+    || parsedDate.getUTCDate() !== day
+  ) {
+    throw new DomainError(`${field} must be a valid ISO date.`, 'VALIDATION');
+  }
+}
+
 function requireInteger(value, field, minimum) {
   if (!Number.isSafeInteger(value) || value < minimum) {
     throw new DomainError(`${field} must be a whole number of at least ${minimum}.`, 'VALIDATION');
@@ -69,9 +91,20 @@ export function createStore() {
 export function createEvent(store, details) {
   requireStore(store);
   requireInputObject(details, 'Event details');
-  const name = requireText(details.name, 'name');
+  const title = requireText(details.title, 'title');
+  const city = requireText(details.city, 'city');
+  const venue = requireText(details.venue, 'venue');
+  requireIsoDate(details.date);
 
-  const event = { id: newId(), name };
+  const event = {
+    id: newId(),
+    title,
+    name: title,
+    city,
+    venue,
+    date: details.date,
+    status: 'DRAFT',
+  };
   store.events.set(event.id, event);
   return event;
 }
@@ -96,11 +129,58 @@ export function addTier(store, eventId, details) {
   return tier;
 }
 
+export function publishEvent(store, eventId) {
+  requireStore(store);
+  const event = requireEvent(store, eventId);
+  const hasTiers = Array.from(store.tiers.values()).some((tier) => tier.eventId === event.id);
+  if (!hasTiers) {
+    throw new DomainError('An event must have at least one ticket tier before publishing.', 'INVALID_STATE');
+  }
+
+  event.status = 'PUBLISHED';
+  return event;
+}
+
+export function unpublishEvent(store, eventId) {
+  requireStore(store);
+  const event = requireEvent(store, eventId);
+  event.status = 'DRAFT';
+  return event;
+}
+
+export function listEventSummaries(store, { publishedOnly = true } = {}) {
+  requireStore(store);
+  if (typeof publishedOnly !== 'boolean') {
+    throw new DomainError('publishedOnly must be a boolean.', 'VALIDATION');
+  }
+
+  return Array.from(store.events.values())
+    .filter((event) => !publishedOnly || event.status === 'PUBLISHED')
+    .map((event) => {
+      const tiers = Array.from(store.tiers.values())
+        .filter((tier) => tier.eventId === event.id)
+        .map((tier) => ({ ...tier }));
+      const availableSeats = tiers.reduce(
+        (total, tier) => total + tier.capacity - tier.sold,
+        0,
+      );
+      return {
+        ...event,
+        published: event.status === 'PUBLISHED',
+        tiers,
+        availableSeats,
+      };
+    });
+}
+
 export function bookTickets(store, details) {
   requireStore(store);
   requireInputObject(details, 'Booking details');
   const event = requireEvent(store, details.eventId);
   const tier = requireTier(store, event.id, details.tierId);
+  if (event.status !== 'PUBLISHED') {
+    throw new DomainError('Tickets can only be booked for published events.', 'INVALID_STATE');
+  }
   const attendeeName = requireText(details.attendeeName, 'attendeeName');
   requireInteger(details.quantity, 'quantity', 1);
   if (details.quantity > 10) {
@@ -113,6 +193,10 @@ export function bookTickets(store, details) {
       `Only ${available} ticket(s) remain in ${tier.name}.`,
       'SOLD_OUT',
     );
+  }
+  const totalPriceCents = tier.priceCents * details.quantity;
+  if (!Number.isSafeInteger(totalPriceCents)) {
+    throw new DomainError('Booking total exceeds the supported whole-cent range.', 'VALIDATION');
   }
 
   let reference = newReference();
@@ -127,7 +211,9 @@ export function bookTickets(store, details) {
     tierId: tier.id,
     attendeeName,
     quantity: details.quantity,
-    status: 'CONFIRMED',
+    unitPriceCents: tier.priceCents,
+    totalPriceCents,
+    status: 'PENDING',
   };
 
   tier.sold += booking.quantity;
