@@ -8,11 +8,9 @@ export function newId() {
 }
 
 export function newReference() {
-  let reference = '';
-
-  for (let index = 0; index < REFERENCE_LENGTH; index += 1) {
-    reference += REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)];
-  }
-
-  return `${reference.slice(0, 4)}-${reference.slice(4)}`;
+  const characters = Array.from(
+    { length: REFERENCE_LENGTH },
+    () => REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)],
+  );
+  return `${characters.slice(0, 4).join('')}-${characters.slice(4).join('')}`;
 }
