@@ -13,9 +13,9 @@ Every time you give an AI tool a significant prompt, add an entry. Three lines e
 ## Build 2
 
 ### Prompt 1: Build 2 prompt (docs/build-2.md)
-- **What I asked:**
-- **What came back:**
-- **What was wrong (or "nothing"):**
+- **What I asked:** Implement Build 2 event creation, publication, search, stable merge sorting, booking rules, and acceptance tests.
+- **What came back:** Added the requested domain behavior, 29 Node tests, the test script, and three S04 criteria agreed for this build.
+- **What was wrong (or "nothing"):** Existing event creation and booking behavior did not meet S02/S06; additionally, the first date-sort validation missed single-item lists. Both mismatches were corrected and verified.
 
 ### Prompt 2:
 - **What I asked:**
