@@ -79,12 +79,15 @@ test('returns JSON errors for unknown API routes and malformed JSON', async () =
 
 test('serves public files and blocks paths that resolve outside public', async () => {
   await withServer(async (server) => {
-    const home = await requestToServer(server, 'GET', '/');
+    const staticPage = await requestToServer(server, 'GET', '/api-docs');
+    const openApi = await requestToServer(server, 'GET', '/openapi.json');
     const traversal = await requestToServer(server, 'GET', '/%2e%2e%5cREADME.md');
 
-    assert.equal(home.status, 200);
-    assert.match(home.headers['content-type'], /text\/html/);
-    assert.match(home.body, /Event Ticketing/);
+    assert.equal(staticPage.status, 200);
+    assert.match(staticPage.headers['content-type'], /text\/html/);
+    assert.match(staticPage.body, /\/openapi\.json/);
+    assert.equal(openApi.status, 200);
+    assert.match(openApi.headers['content-type'], /application\/json/);
     assert.equal(traversal.status, 404);
     assert.deepEqual(Object.keys(JSON.parse(traversal.body)), ['error']);
   });

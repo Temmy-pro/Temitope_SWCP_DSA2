@@ -1,0 +1,52 @@
+function copy(value) {
+  return value === undefined ? undefined : { ...value };
+}
+
+export class MemoryRepository {
+  #events = new Map();
+  #tiers = new Map();
+  #bookings = new Map();
+  #bookingsByReference = new Map();
+
+  async saveEvent(event) {
+    const saved = copy(event);
+    this.#events.set(saved.id, saved);
+    return copy(saved);
+  }
+
+  async findEventById(id) {
+    return copy(this.#events.get(id));
+  }
+
+  async listEvents() {
+    return Array.from(this.#events.values(), copy);
+  }
+
+  async saveTier(tier) {
+    const saved = copy(tier);
+    this.#tiers.set(saved.id, saved);
+    return copy(saved);
+  }
+
+  async findTierById(id) {
+    return copy(this.#tiers.get(id));
+  }
+
+  async listTiersForEvent(eventId) {
+    return Array.from(this.#tiers.values())
+      .filter((tier) => tier.eventId === eventId)
+      .map(copy);
+  }
+
+  async saveBooking(booking) {
+    const saved = copy(booking);
+    this.#bookings.set(saved.id, saved);
+    this.#bookingsByReference.set(saved.reference, saved.id);
+    return copy(saved);
+  }
+
+  async findBookingByReference(reference) {
+    const id = this.#bookingsByReference.get(reference);
+    return copy(id === undefined ? undefined : this.#bookings.get(id));
+  }
+}

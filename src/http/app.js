@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../domain/errors.js';
+import { registerApiRoutes } from './routes.js';
 import { createRouter } from './router.js';
 
 const publicDirectory = path.resolve(
@@ -44,6 +45,15 @@ function statusForError(error) {
     return error.status;
   }
   if (error instanceof DomainError) {
+    if (error.code === 'UNAUTHORIZED') {
+      return 401;
+    }
+    if (error.code === 'FORBIDDEN') {
+      return 403;
+    }
+    if (error.code === 'PAYMENT_DECLINED') {
+      return 402;
+    }
     if (error.code === 'NOT_FOUND') {
       return 404;
     }
@@ -101,7 +111,11 @@ async function serveStatic(request, response, directory) {
     return;
   }
 
-  const relativePath = requestedPath === '/' ? '/index.html' : requestedPath;
+  const relativePath = requestedPath === '/'
+    ? '/index.html'
+    : requestedPath === '/api-docs' || requestedPath === '/api-docs/'
+      ? '/api-docs.html'
+      : requestedPath;
   const filePath = path.resolve(directory, `.${relativePath}`);
   if (!isWithinDirectory(directory, filePath)) {
     sendError(response, 404, 'NOT_FOUND', 'The requested resource was not found.');
@@ -142,11 +156,22 @@ async function serveStatic(request, response, directory) {
   }
 }
 
-export function createApp({ staticDirectory = publicDirectory } = {}) {
+export function createApp({
+  staticDirectory = publicDirectory,
+  repository,
+  paymentGateway,
+} = {}) {
+  if ((repository === undefined) !== (paymentGateway === undefined)) {
+    throw new TypeError('Both a repository and payment gateway are required to configure API routes.');
+  }
+
   const router = createRouter();
   router.add('GET', '/health', (_request, response) => {
     sendJson(response, 200, { status: 'ok' });
   });
+  if (repository !== undefined) {
+    registerApiRoutes(router, { repository, paymentGateway });
+  }
 
   return async function app(request, response) {
     try {
