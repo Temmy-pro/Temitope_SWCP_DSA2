@@ -44,24 +44,21 @@ export async function createBooking(repository, userId, details) {
     throw new DomainError('A booking can contain at most 10 tickets.', 'VALIDATION');
   }
   requireInteger(tier.priceCents, 'priceCents', 0);
-  if (tier.capacity - tier.sold < details.quantity) {
-    throw new DomainError(
-      `Only ${tier.capacity - tier.sold} ticket(s) remain in ${tier.name}.`,
-      'SOLD_OUT',
-    );
-  }
 
   const totalPriceCents = tier.priceCents * details.quantity;
   if (!Number.isSafeInteger(totalPriceCents)) {
     throw new DomainError('Booking total exceeds the supported whole-cent range.', 'VALIDATION');
   }
-
   const attendeeName = details.attendeeName === undefined
     ? userId
     : requireText(details.attendeeName, 'attendeeName');
   let reference = newReference();
   while (await repository.findBookingByReference(reference)) {
     reference = newReference();
+  }
+  const reservedRows = await repository.reserveSeats(tier.id, details.quantity);
+  if (reservedRows === 0) {
+    throw new DomainError(`There are not enough tickets remaining in ${tier.name}.`, 'SOLD_OUT');
   }
 
   const booking = {
@@ -77,8 +74,6 @@ export async function createBooking(repository, userId, details) {
     status: 'pending',
   };
 
-  tier.sold += booking.quantity;
-  await repository.saveTier(tier);
   return repository.saveBooking(booking);
 }
 

@@ -28,6 +28,16 @@ export class MemoryRepository {
     return copy(saved);
   }
 
+  async reserveSeats(id, quantity) {
+    const tier = this.#tiers.get(id);
+    if (!tier || tier.sold + quantity > tier.capacity) {
+      return 0;
+    }
+    tier.sold += quantity;
+    this.#tiers.set(id, tier);
+    return 1;
+  }
+
   async findTierById(id) {
     return copy(this.#tiers.get(id));
   }
