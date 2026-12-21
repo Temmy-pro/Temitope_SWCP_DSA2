@@ -35,7 +35,7 @@ Criteria: see [Build 4](build-4.md). They must now also pass on the screen.
 
 ## AI prompt
 
-Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-6.md and docs/api-examples.md.
+Give your AI tool these files first: README.md, docs/user-stories.md, docs/build-6.md and  
 
 Then paste the prompt below. When it answers, do not trust it yet: read the code, run the checks in "Done when", and write what was wrong in `docs/ai-log.md`.
 

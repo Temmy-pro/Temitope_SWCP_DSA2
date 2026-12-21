@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Event Ticketing</title>
+    <link rel="stylesheet" href="/css/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index.html">Event Ticketing</a>
+    </header>
+
+    <main class="container">
+      <h1>Browse events</h1>
+      <form id="filters" class="filters" aria-label="Event filters">
+        <div class="field">
+          <label for="search">Search</label>
+          <input id="search" name="q" type="search" placeholder="Event or venue">
+        </div>
+        <div class="field">
+          <label for="city">City</label>
+          <select id="city" name="city">
+            <option value="">All cities</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="max-price">Maximum price (kobo/cents)</label>
+          <input id="max-price" name="maxPriceCents" type="number" min="0" step="1">
+        </div>
+        <div class="field">
+          <label for="sort">Sort</label>
+          <select id="sort" name="sortBy">
+            <option value="date">Date</option>
+            <option value="price">Price</option>
+            <option value="availability">Availability</option>
+          </select>
+        </div>
+        <button type="submit">Apply filters</button>
+      </form>
+      <p id="results-status" class="status" aria-live="polite"></p>
+      <section id="event-list" class="event-grid" aria-label="Events"></section>
+    </main>
+
+    <script type="module" src="/js/pages/home.js"></script>
+  </body>
+</html>
