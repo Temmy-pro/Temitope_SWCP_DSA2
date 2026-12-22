@@ -6,6 +6,19 @@
 
 **You practise:** `fetch`, loading and error states, authentication versus authorization, password hashing, tokens.
 
+### Local setup
+
+Set `AUTH_TOKEN_SECRET` to a private random value of at least 32 characters
+before starting the server. For example, in PowerShell:
+
+```powershell
+$env:AUTH_TOKEN_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+npm start
+```
+
+Do not commit the secret. The API returns `UNAUTHENTICATED` when a protected
+request has no valid bearer token.
+
 **Done when**
 - You can sign up as an organizer, publish an event, then sign up as an attendee, book and pay, all in the browser.
 - One attendee cannot read another attendee's booking, and one organizer cannot edit another organizer's event.
@@ -37,7 +50,7 @@ S02 to S04 get organizer screens, with the criteria from Build 2.
 
 - **Given** attendee A has a booking
   **When** attendee B asks for it
-  **Then** the request is rejected with `FORBIDDEN`.
+  **Then** the request is rejected with `NOT_FOUND`, so the booking's existence is not disclosed.
 - **Given** an attendee
   **When** they ask for the list of bookings
   **Then** only their own bookings are returned.

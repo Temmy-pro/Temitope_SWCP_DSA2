@@ -104,7 +104,11 @@ function renderPayment(panel, message) {
   panel.replaceChildren();
 
   const countdown = el('p', { className: 'countdown', 'aria-live': 'polite' });
-  updateCountdown(countdown, activeBooking.heldUntil);
+  if (activeBooking.heldUntil) {
+    updateCountdown(countdown, activeBooking.heldUntil);
+  } else {
+    countdown.textContent = 'Seat reserved';
+  }
 
   const cardChoice = el('select', { id: 'mock-card', name: 'mockCard' }, [
     el('option', { value: 'success', text: '4242 - Payment succeeds' }),

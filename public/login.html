@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Log in or sign up</title>
+    <link rel="stylesheet" href="/css/styles.css">
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/index.html">Event Ticketing</a>
+      <nav class="site-nav" aria-label="Account">
+        <a href="/index.html">Browse events</a>
+        <a href="/tickets.html">My tickets</a>
+      </nav>
+    </header>
+    <main class="container narrow">
+      <h1 id="page-title">Log in</h1>
+      <form id="auth-form" class="form-card">
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required>
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" minlength="8" autocomplete="current-password" required>
+        </div>
+        <div id="role-field" class="field" hidden>
+          <label for="role">Account type</label>
+          <select id="role" name="role">
+            <option value="attendee">Attendee</option>
+            <option value="organizer">Organizer</option>
+            <option value="staff">Staff</option>
+          </select>
+        </div>
+        <button id="submit-button" type="submit">Log in</button>
+      </form>
+      <p id="auth-status" class="status" aria-live="polite"></p>
+      <p><button id="mode-toggle" class="secondary-button" type="button">Need an account? Sign up</button></p>
+    </main>
+    <script type="module" src="/js/pages/login.js"></script>
+  </body>
+</html>

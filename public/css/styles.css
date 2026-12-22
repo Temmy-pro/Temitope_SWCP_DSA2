@@ -23,15 +23,71 @@ body {
 }
 
 .site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
   padding: 16px max(20px, calc((100% - 1080px) / 2));
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.site-nav a,
+.text-button {
+  color: var(--brand);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.text-button,
+.secondary-button {
+  min-height: auto;
+  padding: 4px 0;
+  background: transparent;
+  color: var(--brand);
 }
 
 .brand {
   color: var(--ink);
   font-weight: 700;
   text-decoration: none;
+}
+
+.narrow {
+  max-width: 520px;
+}
+
+.form-card {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 24px;
+}
+
+.form-grid h2 {
+  grid-column: 1 / -1;
+}
+
+.tier-form {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
 .container {
@@ -189,11 +245,18 @@ button:disabled {
 @media (max-width: 800px) {
   .filters,
   .event-grid,
-  .tier-list {
+  .tier-list,
+  .form-grid {
     grid-template-columns: 1fr;
   }
 
-  .tier-list h2 {
+  .tier-list h2,
+  .form-grid h2 {
     grid-column: auto;
+  }
+
+  .site-header,
+  .site-nav {
+    flex-wrap: wrap;
   }
 }
