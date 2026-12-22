@@ -46,6 +46,19 @@ function bookingFromRow(row) {
   };
 }
 
+function userFromRow(row) {
+  if (!row) {
+    return undefined;
+  }
+  return {
+    id: row.id,
+    displayName: row.display_name,
+    email: row.email,
+    passwordHash: row.password_hash,
+    role: row.role,
+  };
+}
+
 export class SQLiteRepository {
   #database;
 
@@ -54,6 +67,28 @@ export class SQLiteRepository {
       throw new TypeError('A SQLite database connection is required.');
     }
     this.#database = database;
+  }
+
+  async createUser(user) {
+    const result = this.#database.prepare(`
+      INSERT OR IGNORE INTO users (id, display_name, email, password_hash, role)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(user.id, user.displayName, user.email, user.passwordHash, user.role);
+    return Number(result.changes) === 1
+      ? userFromRow(this.#database.prepare('SELECT * FROM users WHERE id = ?').get(user.id))
+      : undefined;
+  }
+
+  async findUserByEmail(email) {
+    return userFromRow(this.#database.prepare(
+      'SELECT * FROM users WHERE email = ?',
+    ).get(email));
+  }
+
+  async findUserById(id) {
+    return userFromRow(this.#database.prepare(
+      'SELECT * FROM users WHERE id = ?',
+    ).get(id));
   }
 
   async saveEvent(event) {
@@ -181,5 +216,11 @@ export class SQLiteRepository {
     return bookingFromRow(this.#database.prepare(
       'SELECT * FROM bookings WHERE reference = ?',
     ).get(reference));
+  }
+
+  async listBookingsByUserId(userId) {
+    return this.#database.prepare(
+      'SELECT * FROM bookings WHERE user_id = ? ORDER BY rowid DESC',
+    ).all(userId).map(bookingFromRow);
   }
 }

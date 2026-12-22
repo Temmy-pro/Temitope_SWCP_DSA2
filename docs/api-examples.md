@@ -1,55 +1,65 @@
-# Build 4 API examples
+# Build 7 API examples
 
-Start the server with `npm start`. These examples use `localhost:3000`; replace
-`<EVENT_ID>`, `<TIER_ID>` and `<BOOKING_REFERENCE>` with values returned by the
-preceding requests. Each request includes the temporary Build 4 caller identity.
+Set `AUTH_TOKEN_SECRET` to a random value of at least 32 characters before
+starting the server. Keep it private and do not commit it. For example:
 
-## 1. Create an event
+```powershell
+$env:AUTH_TOKEN_SECRET = node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+npm start
+```
+
+Sign up or log in first, then use the returned token as `Bearer <token>` on
+protected requests. Public event browsing does not require a token.
+
+## 1. Sign up as an organizer
+
+```sh
+curl -X POST http://localhost:3000/api/auth/signup \
+  -H "Content-Type: application/json" \
+  -d '{"email":"organizer@example.test","password":"correct-horse","role":"organizer"}'
+```
+
+Copy the returned `token` for the organizer operations below. Sign up an
+attendee separately to book tickets.
+
+## 2. Create an event
 
 ```sh
 curl -X POST http://localhost:3000/api/events \
-  -H "x-user-id: organizer-1" \
+  -H "Authorization: Bearer <ORGANIZER_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"title":"Lagos Tech Meetup","city":"Lagos","venue":"Civic Centre","date":"2027-06-15T17:00:00Z"}'
 ```
 
-## 2. Add a ticket tier
+## 3. Add a ticket tier and publish
 
 ```sh
 curl -X POST http://localhost:3000/api/events/<EVENT_ID>/tiers \
-  -H "x-user-id: organizer-1" \
+  -H "Authorization: Bearer <ORGANIZER_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"name":"General","priceCents":5000,"capacity":100}'
-```
 
-## 3. Publish the event
-
-```sh
 curl -X POST http://localhost:3000/api/events/<EVENT_ID>/publish \
-  -H "x-user-id: organizer-1"
+  -H "Authorization: Bearer <ORGANIZER_TOKEN>"
 ```
 
-## 4. Search and sort published events
+## 4. Search events and view an event
 
 ```sh
-curl "http://localhost:3000/api/events?q=Tech&city=Lagos&maxPriceCents=6000&onlyAvailable=true&sortBy=date" \
-  -H "x-user-id: attendee-1"
+curl "http://localhost:3000/api/events?q=Tech&city=Lagos&maxPriceCents=6000&onlyAvailable=true&sortBy=date"
+curl http://localhost:3000/api/events/<EVENT_ID>
 ```
 
-## 5. Book tickets
+## 5. Book and pay for tickets
 
 ```sh
 curl -X POST http://localhost:3000/api/bookings \
-  -H "x-user-id: attendee-1" \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"eventId":"<EVENT_ID>","tierId":"<TIER_ID>","attendeeName":"Ada","quantity":2}'
-```
 
-## 6. Pay for a booking
-
-```sh
 curl -X POST http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay \
-  -H "x-user-id: attendee-1" \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{"decline":false}'
 ```
@@ -57,9 +67,18 @@ curl -X POST http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/pay \
 The mock gateway accepts only the `decline` switch; it does not receive card
 details. Set it to `true` to simulate a declined payment.
 
-## 7. Cancel an unpaid booking
+## 6. View and cancel your bookings
 
 ```sh
+curl http://localhost:3000/api/bookings \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>"
+
+curl http://localhost:3000/api/bookings/<BOOKING_REFERENCE> \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>"
+
 curl -X POST http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/cancel \
-  -H "x-user-id: attendee-1"
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>"
 ```
+
+Booking read and cancellation routes return `NOT_FOUND` if the booking belongs
+to another attendee.

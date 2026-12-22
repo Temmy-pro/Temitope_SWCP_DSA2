@@ -7,6 +7,26 @@ export class MemoryRepository {
   #tiers = new Map();
   #bookings = new Map();
   #bookingsByReference = new Map();
+  #users = new Map();
+  #usersByEmail = new Map();
+
+  async createUser(user) {
+    if (this.#usersByEmail.has(user.email)) {
+      return undefined;
+    }
+    this.#users.set(user.id, copy(user));
+    this.#usersByEmail.set(user.email, user.id);
+    return copy(user);
+  }
+
+  async findUserByEmail(email) {
+    const id = this.#usersByEmail.get(email);
+    return copy(id === undefined ? undefined : this.#users.get(id));
+  }
+
+  async findUserById(id) {
+    return copy(this.#users.get(id));
+  }
 
   async saveEvent(event) {
     const saved = copy(event);
@@ -58,5 +78,11 @@ export class MemoryRepository {
   async findBookingByReference(reference) {
     const id = this.#bookingsByReference.get(reference);
     return copy(id === undefined ? undefined : this.#bookings.get(id));
+  }
+
+  async listBookingsByUserId(userId) {
+    return Array.from(this.#bookings.values())
+      .filter((booking) => booking.userId === userId)
+      .map(copy);
   }
 }

@@ -1,10 +1,9 @@
-
 {
   "openapi": "3.1.0",
   "info": {
     "title": "Event Ticketing System API",
-    "version": "1.0.0",
-    "description": "Create an event with POST /api/events, add at least one ticket tier with POST /api/events/{id}/tiers, then publish it with POST /api/events/{id}/publish. Use the same x-user-id for all organizer operations. Draft events do not appear in GET /api/events."
+    "version": "1.1.0",
+    "description": "Sign up or log in to receive a signed bearer token. Organizer operations and attendee booking operations enforce roles on the server."
   },
   "servers": [
     {
@@ -14,26 +13,30 @@
   ],
   "components": {
     "securitySchemes": {
-      "UserIdHeader": {
-        "type": "apiKey",
-        "in": "header",
-        "name": "x-user-id",
-        "description": "User identifier required by authenticated endpoints."
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
       }
     },
     "schemas": {
+      "Credentials": {
+        "type": "object",
+        "required": ["email", "password"],
+        "properties": {
+          "email": { "type": "string", "format": "email" },
+          "password": { "type": "string", "minLength": 8 },
+          "role": { "type": "string", "enum": ["attendee", "organizer", "staff"] }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "properties": {
           "error": {
             "type": "object",
             "properties": {
-              "code": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
+              "code": { "type": "string" },
+              "message": { "type": "string" }
             },
             "required": ["code", "message"]
           }
@@ -45,89 +48,63 @@
     "/health": {
       "get": {
         "summary": "Check server health",
-        "responses": {
-          "200": {
-            "description": "Server is running"
+        "responses": { "200": { "description": "Server is running" } }
+      }
+    },
+    "/api/auth/signup": {
+      "post": {
+        "summary": "Create an account",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/Credentials" }
+            }
           }
+        },
+        "responses": {
+          "201": { "description": "Account and bearer token created" },
+          "409": { "description": "Email is already registered" }
         }
       }
     },
-    "/api/events": {
+    "/api/auth/login": {
       "post": {
-        "summary": "Create an event",
-        "description": "Creates a draft event. Copy the returned id, add a ticket tier, then publish the event before it appears in the public event list.",
-        "security": [{ "UserIdHeader": [] }],
+        "summary": "Log in",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "description": "Event details required by the event service.",
+                "required": ["email", "password"],
                 "properties": {
-                  "title": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "city": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "venue": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "date": {
-                    "type": "string",
-                    "format": "date"
-                  }
-                },
-                "required": ["title", "city", "venue", "date"],
-                "additionalProperties": true
-              },
-              "example": {
-                "title": "Lagos Tech Meetup",
-                "city": "Lagos",
-                "venue": "Central Hall",
-                "date": "2027-01-20"
+                  "email": { "type": "string", "format": "email" },
+                  "password": { "type": "string" }
+                }
               }
             }
           }
         },
         "responses": {
-          "201": {
-            "description": "Draft event created. Save its id for the ticket-tier and publish operations.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "city": { "type": "string" },
-                    "venue": { "type": "string" },
-                    "date": { "type": "string", "format": "date" },
-                    "organizerId": { "type": "string" },
-                    "published": { "type": "boolean" }
-                  },
-                  "required": ["id", "title", "city", "venue", "date", "organizerId", "published"]
-                },
-                "example": {
-                  "id": "event-id-from-response",
-                  "title": "Lagos Tech Meetup",
-                  "city": "Lagos",
-                  "venue": "Central Hall",
-                  "date": "2027-01-20",
-                  "organizerId": "organizer-1",
-                  "published": false
-                }
-              }
-            }
-          }
+          "200": { "description": "Authenticated user and bearer token" },
+          "401": { "description": "Invalid email or password" }
         }
-      },
+      }
+    },
+    "/api/auth/me": {
       "get": {
-        "summary": "List and search events",
+        "summary": "Get the current user",
+        "security": [{ "BearerAuth": [] }],
+        "responses": {
+          "200": { "description": "Current user" },
+          "401": { "description": "Missing, invalid or expired token" }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "summary": "List and search published events",
         "parameters": [
           { "name": "q", "in": "query", "schema": { "type": "string" } },
           { "name": "city", "in": "query", "schema": { "type": "string" } },
@@ -137,26 +114,43 @@
           { "name": "onlyAvailable", "in": "query", "schema": { "type": "boolean" } },
           { "name": "sortBy", "in": "query", "schema": { "type": "string", "default": "date" } }
         ],
-        "responses": {
-          "200": {
-            "description": "Events retrieved successfully"
+        "responses": { "200": { "description": "Published events" } }
+      },
+      "post": {
+        "summary": "Create a draft event (organizer only)",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["title", "city", "venue", "date"],
+                "properties": {
+                  "title": { "type": "string" },
+                  "city": { "type": "string" },
+                  "venue": { "type": "string" },
+                  "date": { "type": "string", "format": "date-time" }
+                }
+              }
+            }
           }
-        }
+        },
+        "responses": { "201": { "description": "Draft event created" } }
+      }
+    },
+    "/api/events/{id}": {
+      "get": {
+        "summary": "Get a published event and its ticket tiers",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Event details" }, "404": { "description": "Event not found" } }
       }
     },
     "/api/events/{id}/tiers": {
       "post": {
-        "summary": "Add a ticket tier to an event",
-        "description": "Add at least one tier before publishing. Use the event id returned by POST /api/events and the same x-user-id.",
-        "security": [{ "UserIdHeader": [] }],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string" }
-          }
-        ],
+        "summary": "Add a ticket tier (event owner only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
         "requestBody": {
           "required": true,
           "content": {
@@ -165,193 +159,73 @@
                 "type": "object",
                 "required": ["name", "priceCents", "capacity"],
                 "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Non-empty ticket tier name."
-                  },
-                  "priceCents": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Whole-number ticket price in cents."
-                  },
-                  "capacity": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "description": "Positive whole-number tier capacity."
-                  }
-                },
-                "additionalProperties": false,
-                "description": "Ticket tier details required by the event service."
-              },
-              "example": {
-                "name": "General",
-                "priceCents": 5000,
-                "capacity": 100
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Ticket tier created successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": { "type": "string" },
-                    "eventId": { "type": "string" },
-                    "name": { "type": "string" },
-                    "priceCents": { "type": "integer" },
-                    "capacity": { "type": "integer" },
-                    "available": { "type": "integer" }
-                  },
-                  "required": ["id", "eventId", "name", "priceCents", "capacity", "available"]
-                },
-                "example": {
-                  "id": "tier-id-from-response",
-                  "eventId": "event-id-from-response",
-                  "name": "General",
-                  "priceCents": 5000,
-                  "capacity": 100,
-                  "available": 100
+                  "name": { "type": "string" },
+                  "priceCents": { "type": "integer", "minimum": 0 },
+                  "capacity": { "type": "integer", "minimum": 1 }
                 }
               }
             }
           }
-        }
+        },
+        "responses": { "201": { "description": "Ticket tier created" } }
       }
     },
     "/api/events/{id}/publish": {
       "post": {
-        "summary": "Publish an event",
-        "description": "Publishes the event so it appears in GET /api/events. The event must have at least one ticket tier; use the same x-user-id that created it.",
-        "security": [{ "UserIdHeader": [] }],
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string" }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Event published successfully",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "id": { "type": "string" },
-                    "title": { "type": "string" },
-                    "city": { "type": "string" },
-                    "venue": { "type": "string" },
-                    "date": { "type": "string", "format": "date" },
-                    "organizerId": { "type": "string" },
-                    "published": { "type": "boolean" },
-                    "tiers": {
-                      "type": "array",
-                      "items": { "type": "object" }
-                    }
-                  },
-                  "required": ["id", "published", "tiers"]
-                },
-                "example": {
-                  "id": "event-id-from-response",
-                  "title": "Lagos Tech Meetup",
-                  "city": "Lagos",
-                  "venue": "Central Hall",
-                  "date": "2027-01-20",
-                  "organizerId": "organizer-1",
-                  "published": true,
-                  "tiers": [
-                    {
-                      "id": "tier-id-from-response",
-                      "eventId": "event-id-from-response",
-                      "name": "General",
-                      "priceCents": 5000,
-                      "capacity": 100,
-                      "available": 100
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        }
+        "summary": "Publish an event (event owner only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Event published" } }
+      }
+    },
+    "/api/organizer/events": {
+      "get": {
+        "summary": "List the current organizer's events",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "200": { "description": "Owned events" } }
       }
     },
     "/api/bookings": {
+      "get": {
+        "summary": "List the current attendee's bookings",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "200": { "description": "Owned bookings" } }
+      },
       "post": {
-        "summary": "Create a booking",
-        "security": [{ "UserIdHeader": [] }],
+        "summary": "Create a booking (attendee only)",
+        "security": [{ "BearerAuth": [] }],
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "description": "Booking details required by the booking service."
-              }
-            }
-          }
+          "content": { "application/json": { "schema": { "type": "object" } } }
         },
-        "responses": {
-          "201": {
-            "description": "Booking created successfully"
-          }
-        }
+        "responses": { "201": { "description": "Booking created" } }
+      }
+    },
+    "/api/bookings/{reference}": {
+      "get": {
+        "summary": "Get an owned booking (attendee only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "reference", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Booking details" }, "404": { "description": "Booking not found" } }
       }
     },
     "/api/bookings/{reference}/pay": {
       "post": {
-        "summary": "Pay for a booking",
-        "security": [{ "UserIdHeader": [] }],
-        "parameters": [
-          {
-            "name": "reference",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string" }
-          }
-        ],
+        "summary": "Pay for an owned booking (attendee only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "reference", "in": "path", "required": true, "schema": { "type": "string" } }],
         "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "description": "Optional payment details."
-              }
-            }
-          }
+          "content": { "application/json": { "schema": { "type": "object" } } }
         },
-        "responses": {
-          "200": {
-            "description": "Payment processed"
-          }
-        }
+        "responses": { "200": { "description": "Payment processed" } }
       }
     },
     "/api/bookings/{reference}/cancel": {
       "post": {
-        "summary": "Cancel a booking",
-        "security": [{ "UserIdHeader": [] }],
-        "parameters": [
-          {
-            "name": "reference",
-            "in": "path",
-            "required": true,
-            "schema": { "type": "string" }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Booking cancelled successfully"
-          }
-        }
+        "summary": "Cancel an owned booking (attendee only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "reference", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "Booking cancelled" }, "404": { "description": "Booking not found" } }
       }
     }
   }

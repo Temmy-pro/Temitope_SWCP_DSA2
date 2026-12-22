@@ -21,8 +21,21 @@ async function findBooking(repository, reference) {
 
 function requireBookingOwner(booking, userId) {
   if (booking.userId !== userId) {
-    throw new DomainError('Only the attendee who made this booking can change it.', 'FORBIDDEN');
+    throw new DomainError('The requested booking was not found.', 'NOT_FOUND');
   }
+}
+
+export async function getBooking(repository, userId, reference) {
+  requireText(userId, 'userId');
+  requireText(reference, 'reference');
+  const booking = await findBooking(repository, reference);
+  requireBookingOwner(booking, userId);
+  return booking;
+}
+
+export async function listBookings(repository, userId) {
+  requireText(userId, 'userId');
+  return repository.listBookingsByUserId(userId);
 }
 
 export async function createBooking(repository, userId, details) {

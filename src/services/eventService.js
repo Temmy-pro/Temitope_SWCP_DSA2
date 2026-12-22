@@ -120,3 +120,41 @@ export async function listEvents(repository, filters = {}) {
   };
   return searchEvents(summaries, criteria, filters.sortBy ?? 'date');
 }
+
+export async function getPublishedEvent(repository, eventId) {
+  const event = await repository.findEventById(eventId);
+  if (!event || event.status !== 'PUBLISHED') {
+    throw new DomainError(`Event ${eventId} was not found.`, 'NOT_FOUND');
+  }
+  const tiers = await repository.listTiersForEvent(event.id);
+  return {
+    ...event,
+    published: true,
+    tiers,
+    availableSeats: tiers.reduce(
+      (total, tier) => total + tier.capacity - tier.sold,
+      0,
+    ),
+  };
+}
+
+export async function listOrganizerEvents(repository, organizerId) {
+  const events = await repository.listEvents();
+  const ownedEvents = [];
+  for (const event of events) {
+    if (event.organizerId !== organizerId) {
+      continue;
+    }
+    const tiers = await repository.listTiersForEvent(event.id);
+    ownedEvents.push({
+      ...event,
+      published: event.status === 'PUBLISHED',
+      tiers,
+      availableSeats: tiers.reduce(
+        (total, tier) => total + tier.capacity - tier.sold,
+        0,
+      ),
+    });
+  }
+  return ownedEvents;
+}
