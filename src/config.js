@@ -8,3 +8,6 @@ if (!Number.isInteger(configuredPort) || configuredPort < 0 || configuredPort > 
 }
 
 export const port = configuredPort;
+export const BOOKING_HOLD_TIME_MS = 15 * 60 * 1000;
+export const WAITLIST_OFFER_TIME_MS = 15 * 60 * 1000;
+export const MAINTENANCE_INTERVAL_MS = 60 * 1000;

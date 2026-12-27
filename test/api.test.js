@@ -51,17 +51,27 @@ async function withApiServer(run) {
   const repository = new MemoryRepository();
   const mockGateway = createMockPaymentGateway();
   let chargeCount = 0;
+  let refundCount = 0;
   const paymentGateway = {
     async charge(options) {
       chargeCount += 1;
       return mockGateway.charge(options);
+    },
+    async refund(options) {
+      refundCount += 1;
+      return mockGateway.refund(options);
     },
   };
   const server = createAppServer({ repository, paymentGateway });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
-    await run({ server, repository, getChargeCount: () => chargeCount });
+    await run({
+      server,
+      repository,
+      getChargeCount: () => chargeCount,
+      getRefundCount: () => refundCount,
+    });
   } finally {
     server.close();
     await once(server, 'close');
@@ -229,7 +239,7 @@ test('roles are checked by the API and attendees cannot read another attendee bo
 });
 
 test('API supports authenticated event publishing, booking, payment and cancellation', async () => {
-  await withApiServer(async ({ server, repository, getChargeCount }) => {
+  await withApiServer(async ({ server, repository, getChargeCount, getRefundCount }) => {
     const organizer = await createAccount(server, 'publisher@example.test', 'organizer');
     const anotherOrganizer = await createAccount(server, 'publisher2@example.test', 'organizer');
     const attendee = await createAccount(server, 'buyer@example.test');
@@ -361,8 +371,18 @@ test('API supports authenticated event publishing, booking, payment and cancella
       `/api/bookings/${reference}/cancel`,
       { token: attendee.token },
     );
-    assert.equal(cancelPaid.status, 409);
-    assert.equal(cancelPaid.body.error.code, 'INVALID_TRANSITION');
+    assert.equal(cancelPaid.status, 200);
+    assert.equal(cancelPaid.body.status, 'refunded');
+    assert.equal(cancelPaid.body.refundCents, 5000);
+    const repeatedPaidCancel = await requestJson(
+      server,
+      'POST',
+      `/api/bookings/${reference}/cancel`,
+      { token: attendee.token },
+    );
+    assert.equal(repeatedPaidCancel.status, 409);
+    assert.equal(repeatedPaidCancel.body.error.code, 'INVALID_TRANSITION');
+    assert.equal(getRefundCount(), 1);
 
     const unpaidBooking = await requestJson(server, 'POST', '/api/bookings', {
       token: attendee.token,
@@ -389,7 +409,7 @@ test('API supports authenticated event publishing, booking, payment and cancella
     assert.equal(hiddenCancellation.body.error.code, 'NOT_FOUND');
 
     const inventoryAfterCancel = await repository.findTierById(tier.body.id);
-    assert.equal(inventoryAfterCancel.sold, 1);
+    assert.equal(inventoryAfterCancel.sold, 0);
   });
 });
 
@@ -420,5 +440,78 @@ test('API validates whole-cent prices, booking quantities, and event filters', a
     const invalidFilter = await requestJson(server, 'GET', '/api/events?sortBy=unknown');
     assert.equal(invalidFilter.status, 400);
     assert.equal(invalidFilter.body.error.code, 'VALIDATION');
+  });
+});
+
+test('waitlist API joins in order, holds a released seat and accepts an offer', async () => {
+  await withApiServer(async ({ server, repository }) => {
+    const organizer = await createAccount(server, 'waitlist-organizer@example.test', 'organizer');
+    const owner = await createAccount(server, 'seat-owner@example.test');
+    const first = await createAccount(server, 'first-waiter@example.test');
+    const next = await createAccount(server, 'next-waiter@example.test');
+    const eventResponse = await requestJson(server, 'POST', '/api/events', {
+      token: organizer.token,
+      body: { title: 'Waitlist Event', city: 'Lagos', venue: 'Hall', date: '2027-06-15' },
+    });
+    const tierResponse = await requestJson(
+      server,
+      'POST',
+      `/api/events/${eventResponse.body.id}/tiers`,
+      { token: organizer.token, body: { name: 'General', priceCents: 2500, capacity: 1 } },
+    );
+    await requestJson(server, 'POST', `/api/events/${eventResponse.body.id}/publish`, {
+      token: organizer.token,
+    });
+    const waitlistDetails = { eventId: eventResponse.body.id, tierId: tierResponse.body.id };
+    const availableJoin = await requestJson(server, 'POST', '/api/waitlist', {
+      token: first.token,
+      body: waitlistDetails,
+    });
+    assert.equal(availableJoin.status, 409);
+    assert.equal(availableJoin.body.error.code, 'NOT_SOLD_OUT');
+
+    const bookingResponse = await requestJson(server, 'POST', '/api/bookings', {
+      token: owner.token,
+      body: { ...waitlistDetails, quantity: 1 },
+    });
+    const firstJoin = await requestJson(server, 'POST', '/api/waitlist', {
+      token: first.token,
+      body: waitlistDetails,
+    });
+    const nextJoin = await requestJson(server, 'POST', '/api/waitlist', {
+      token: next.token,
+      body: waitlistDetails,
+    });
+    const duplicate = await requestJson(server, 'POST', '/api/waitlist', {
+      token: first.token,
+      body: waitlistDetails,
+    });
+    assert.equal(firstJoin.status, 201);
+    assert.equal(nextJoin.status, 201);
+    assert.equal(duplicate.body.error.code, 'ALREADY_ON_WAITLIST');
+
+    const released = await requestJson(
+      server,
+      'POST',
+      `/api/bookings/${bookingResponse.body.reference}/cancel`,
+      { token: owner.token },
+    );
+    assert.equal(released.status, 200);
+    const offers = await requestJson(server, 'GET', '/api/waitlist/offers', {
+      token: first.token,
+    });
+    assert.deepEqual(offers.body.map((offer) => offer.id), [firstJoin.body.id]);
+    assert.equal((await repository.findTierById(tierResponse.body.id)).sold, 1);
+
+    const accepted = await requestJson(
+      server,
+      'POST',
+      `/api/waitlist/offers/${firstJoin.body.id}/accept`,
+      { token: first.token },
+    );
+    assert.equal(accepted.status, 201);
+    assert.equal(accepted.body.status, 'pending');
+    assert.equal(accepted.body.userId, first.user.id);
+    assert.equal((await repository.findTierById(tierResponse.body.id)).sold, 1);
   });
 });

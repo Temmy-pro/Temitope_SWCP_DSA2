@@ -1,4 +1,4 @@
-import { createBooking, getEvent, pay } from '../api.js';
+import { createBooking, getEvent, joinWaitlist, pay } from '../api.js';
 import { el, formatPrice } from '../ui.js';
 
 const detailsRoot = document.querySelector('#event-details');
@@ -174,12 +174,31 @@ function renderEvent(event) {
       el('p', { text: soldOut ? 'Sold out' : `${remaining} seat${remaining === 1 ? '' : 's'} left` }),
       el('button', {
         type: 'button',
-        disabled: soldOut,
-        text: soldOut ? 'Sold out' : 'Choose tier',
+        text: soldOut ? 'Join waitlist' : 'Choose tier',
       }),
     ]);
 
-    if (!soldOut) {
+    if (soldOut) {
+      const joinButton = tierCard.querySelector('button');
+      joinButton.addEventListener('click', async () => {
+        joinButton.disabled = true;
+        try {
+          await joinWaitlist({ eventId: event.id, tierId: tier.id });
+          tierCard.append(el('p', {
+            className: 'success',
+            role: 'status',
+            text: 'You joined the waitlist.',
+          }));
+        } catch (error) {
+          tierCard.append(el('p', {
+            className: 'error',
+            role: 'alert',
+            text: error.error?.message ?? 'Could not join the waitlist.',
+          }));
+          joinButton.disabled = false;
+        }
+      });
+    } else {
       tierCard.querySelector('button').addEventListener('click', () => {
         selectedTier = tier;
         renderCheckout(event, tier);
