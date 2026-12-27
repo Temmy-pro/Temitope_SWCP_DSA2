@@ -1,7 +1,11 @@
 import { DomainError } from '../domain/errors.js';
 import { assertTransition } from '../domain/bookingStateMachine.js';
+import { calculateRefund } from '../domain/refundPolicy.js';
 import { newId, newReference } from '../domain/ids.js';
+import { systemClock } from '../lib/clock.js';
+import { BOOKING_HOLD_TIME_MS, WAITLIST_OFFER_TIME_MS } from '../config.js';
 import { requireInteger, requireRecord, requireText } from './validation.js';
+import { releaseSeatsAndOffer } from './seatService.js';
 
 async function findEvent(repository, eventId) {
   const event = await repository.findEventById(eventId);
@@ -25,20 +29,59 @@ function requireBookingOwner(booking, userId) {
   }
 }
 
-export async function getBooking(repository, userId, reference) {
+export async function getBooking(
+  repository,
+  userId,
+  reference,
+  { clock = systemClock } = {},
+) {
   requireText(userId, 'userId');
   requireText(reference, 'reference');
   const booking = await findBooking(repository, reference);
   requireBookingOwner(booking, userId);
-  return booking;
+  return addRefundPreview(repository, booking, clock);
 }
 
-export async function listBookings(repository, userId) {
+async function addRefundPreview(repository, booking, clock) {
+  if (booking.status !== 'paid') {
+    return booking;
+  }
+  const event = await repository.findEventById(booking.eventId);
+  if (!event) {
+    throw new DomainError('The booking event was not found.', 'NOT_FOUND');
+  }
+  try {
+    return {
+      ...booking,
+      refundCents: calculateRefund({
+        amountCents: booking.totalPriceCents,
+        startsAt: event.date,
+        now: clock.now(),
+      }),
+    };
+  } catch (error) {
+    if (error.code === 'EVENT_STARTED') {
+      return { ...booking, refundCents: null };
+    }
+    throw error;
+  }
+}
+
+export async function listBookings(repository, userId, { clock = systemClock } = {}) {
   requireText(userId, 'userId');
-  return repository.listBookingsByUserId(userId);
+  const bookings = await repository.listBookingsByUserId(userId);
+  return Promise.all(bookings.map((booking) => addRefundPreview(repository, booking, clock)));
 }
 
-export async function createBooking(repository, userId, details) {
+export async function createBooking(
+  repository,
+  userId,
+  details,
+  {
+    clock = systemClock,
+    bookingHoldTimeMs = BOOKING_HOLD_TIME_MS,
+  } = {},
+) {
   requireText(userId, 'userId');
   requireRecord(details, 'Booking details');
   const eventId = requireText(details.eventId, 'eventId');
@@ -74,6 +117,7 @@ export async function createBooking(repository, userId, details) {
     throw new DomainError(`There are not enough tickets remaining in ${tier.name}.`, 'SOLD_OUT');
   }
 
+  const createdAt = clock.now();
   const booking = {
     id: newId(),
     reference,
@@ -85,18 +129,53 @@ export async function createBooking(repository, userId, details) {
     unitPriceCents: tier.priceCents,
     totalPriceCents,
     status: 'pending',
+    createdAt: createdAt.toISOString(),
+    heldUntil: new Date(createdAt.getTime() + bookingHoldTimeMs).toISOString(),
   };
 
   return repository.saveBooking(booking);
 }
 
-export async function payBooking(repository, paymentGateway, userId, reference, details = {}) {
+export async function payBooking(
+  repository,
+  paymentGateway,
+  userId,
+  reference,
+  details = {},
+  {
+    clock = systemClock,
+    offerTimeMs = WAITLIST_OFFER_TIME_MS,
+  } = {},
+) {
   requireText(userId, 'userId');
   requireText(reference, 'reference');
   requireRecord(details, 'Payment details');
 
   const booking = await findBooking(repository, reference);
   requireBookingOwner(booking, userId);
+  const now = clock.now();
+  if (booking.status === 'cancelled' && booking.cancelReason === 'hold_expired') {
+    throw new DomainError('The booking hold has expired.', 'BOOKING_EXPIRED');
+  }
+  if (booking.heldUntil && Date.parse(booking.heldUntil) <= now.getTime()) {
+    if (
+      booking.status === 'pending'
+      && await repository.compareAndSetBookingStatus(
+        reference,
+        'pending',
+        'cancelled',
+        { cancelReason: 'hold_expired' },
+      )
+    ) {
+      await releaseSeatsAndOffer(repository, booking.tierId, booking.quantity, {
+        clock,
+        offerTimeMs,
+      });
+    }
+    if (booking.status === 'pending' || booking.status === 'cancelled') {
+      throw new DomainError('The booking hold has expired.', 'BOOKING_EXPIRED');
+    }
+  }
   assertTransition(booking.status, 'paid');
 
   const decline = details.decline ?? false;
@@ -111,27 +190,63 @@ export async function payBooking(repository, paymentGateway, userId, reference, 
     throw new DomainError('The payment gateway returned an invalid result.', 'PAYMENT_FAILED');
   }
 
-  booking.status = 'paid';
-  return repository.saveBooking(booking);
+  const changed = await repository.compareAndSetBookingStatus(reference, 'pending', 'paid');
+  if (!changed) {
+    throw new DomainError('The booking can no longer be paid.', 'INVALID_TRANSITION');
+  }
+  return findBooking(repository, reference);
 }
 
-export async function cancelBooking(repository, userId, reference) {
+export async function cancelBooking(
+  repository,
+  paymentGateway,
+  userId,
+  reference,
+  {
+    clock = systemClock,
+    offerTimeMs = WAITLIST_OFFER_TIME_MS,
+  } = {},
+) {
   requireText(userId, 'userId');
   requireText(reference, 'reference');
 
   const booking = await findBooking(repository, reference);
   requireBookingOwner(booking, userId);
-  if (booking.status !== 'pending') {
-    throw new DomainError('Only pending bookings can be cancelled in this build.', 'INVALID_TRANSITION');
+  const paid = booking.status === 'paid';
+  const nextStatus = paid ? 'refunded' : 'cancelled';
+  assertTransition(booking.status, nextStatus);
+  let refundCents = 0;
+  if (paid) {
+    const event = await findEvent(repository, booking.eventId);
+    refundCents = calculateRefund({
+      amountCents: booking.totalPriceCents,
+      startsAt: event.date,
+      now: clock.now(),
+    });
   }
-  assertTransition(booking.status, 'cancelled');
 
-  const tier = await repository.findTierById(booking.tierId);
-  if (!tier) {
-    throw new DomainError('The booking ticket tier was not found.', 'NOT_FOUND');
+  const changed = await repository.compareAndSetBookingStatus(
+    reference,
+    booking.status,
+    nextStatus,
+  );
+  if (!changed) {
+    throw new DomainError('The booking has already changed state.', 'INVALID_TRANSITION');
   }
-  tier.sold -= booking.quantity;
-  booking.status = 'cancelled';
-  await repository.saveTier(tier);
-  return repository.saveBooking(booking);
+
+  if (paid) {
+    const refund = await paymentGateway.refund({
+      amountCents: refundCents,
+      bookingReference: booking.reference,
+      idempotencyKey: booking.id,
+    });
+    if (refund.status !== 'success') {
+      throw new DomainError('The mock payment refund failed.', 'PAYMENT_FAILED');
+    }
+  }
+  await releaseSeatsAndOffer(repository, booking.tierId, booking.quantity, {
+    clock,
+    offerTimeMs,
+  });
+  return { ...booking, status: nextStatus, refundCents };
 }

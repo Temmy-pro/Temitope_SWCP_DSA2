@@ -28,5 +28,17 @@ export function createDatabase(databasePath = defaultDatabasePath) {
       CHECK (role IN ('attendee', 'organizer', 'staff'))
     `);
   }
+  const bookingColumns = new Set(
+    database.prepare('PRAGMA table_info(bookings)').all().map((column) => column.name),
+  );
+  if (!bookingColumns.has('created_at')) {
+    database.exec('ALTER TABLE bookings ADD COLUMN created_at TEXT');
+  }
+  if (!bookingColumns.has('held_until')) {
+    database.exec('ALTER TABLE bookings ADD COLUMN held_until TEXT');
+  }
+  if (!bookingColumns.has('cancel_reason')) {
+    database.exec('ALTER TABLE bookings ADD COLUMN cancel_reason TEXT');
+  }
   return database;
 }

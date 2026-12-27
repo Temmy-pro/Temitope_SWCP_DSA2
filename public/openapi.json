@@ -222,10 +222,55 @@
     },
     "/api/bookings/{reference}/cancel": {
       "post": {
-        "summary": "Cancel an owned booking (attendee only)",
+        "summary": "Cancel an owned booking; paid bookings are refunded by the time-based policy",
         "security": [{ "BearerAuth": [] }],
         "parameters": [{ "name": "reference", "in": "path", "required": true, "schema": { "type": "string" } }],
-        "responses": { "200": { "description": "Booking cancelled" }, "404": { "description": "Booking not found" } }
+        "responses": { "200": { "description": "Booking cancelled or refunded, including refundCents" }, "404": { "description": "Booking not found" }, "409": { "description": "Booking cannot be cancelled or its event has started" } }
+      }
+    },
+    "/api/waitlist": {
+      "post": {
+        "summary": "Join a sold-out ticket tier waitlist (attendee only)",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["eventId", "tierId"],
+                "properties": {
+                  "eventId": { "type": "string" },
+                  "tierId": { "type": "string" },
+                  "quantity": { "type": "integer", "minimum": 1, "maximum": 10, "default": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": { "description": "Waitlist entry created" },
+          "409": { "description": "Tier is not sold out or attendee is already waiting" }
+        }
+      }
+    },
+    "/api/waitlist/offers": {
+      "get": {
+        "summary": "List the current attendee's active waitlist offers",
+        "security": [{ "BearerAuth": [] }],
+        "responses": { "200": { "description": "Active offers with offerExpiresAt deadlines" } }
+      }
+    },
+    "/api/waitlist/offers/{id}/accept": {
+      "post": {
+        "summary": "Accept an active waitlist offer (attendee only)",
+        "security": [{ "BearerAuth": [] }],
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "201": { "description": "Pending booking created from the held seats" },
+          "404": { "description": "Offer not found" },
+          "409": { "description": "Offer expired or was already used" }
+        }
       }
     }
   }

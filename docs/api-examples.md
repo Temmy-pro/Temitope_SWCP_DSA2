@@ -82,3 +82,30 @@ curl -X POST http://localhost:3000/api/bookings/<BOOKING_REFERENCE>/cancel \
 
 Booking read and cancellation routes return `NOT_FOUND` if the booking belongs
 to another attendee.
+
+Paid cancellations return a refund in whole cents: 100% at least seven days
+before the event, 50% from two days until less than seven days, and 0% under
+two days. The tickets page displays the refund estimate before confirmation.
+
+## 7. Join and accept a waitlist offer
+
+Join a waitlist only after the tier sells out. The optional quantity defaults
+to one ticket.
+
+```sh
+curl -X POST http://localhost:3000/api/waitlist \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"eventId":"<EVENT_ID>","tierId":"<TIER_ID>","quantity":1}'
+
+curl http://localhost:3000/api/waitlist/offers \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>"
+
+curl -X POST http://localhost:3000/api/waitlist/offers/<OFFER_ID>/accept \
+  -H "Authorization: Bearer <ATTENDEE_TOKEN>"
+```
+
+An offer reserves its seats until its deadline. Accepting it creates a pending
+booking, which can then be paid from the tickets page. Offers and unpaid
+bookings each have a 15-minute default expiry; expired holds are handled by
+the server maintenance job.

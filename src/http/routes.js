@@ -15,13 +15,27 @@ import {
 } from '../services/bookingService.js';
 import { requireRole, requireUser } from './guards.js';
 import { registerAuthRoutes } from '../routes/auth.js';
+import {
+  acceptWaitlistOffer,
+  joinWaitlist,
+  listWaitlistOffers,
+} from '../services/waitlistService.js';
 
 function sendJson(response, status, value) {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(value));
 }
 
-export function registerApiRoutes(router, { repository, paymentGateway }) {
+export function registerApiRoutes(
+  router,
+  {
+    repository,
+    paymentGateway,
+    clock,
+    bookingHoldTimeMs,
+    offerTimeMs,
+  },
+) {
   registerAuthRoutes(router, { repository });
 
   router.add('POST', '/api/events', async (request, response) => {
@@ -72,18 +86,21 @@ export function registerApiRoutes(router, { repository, paymentGateway }) {
 
   router.add('POST', '/api/bookings', async (request, response) => {
     const user = requireRole(await requireUser(request, repository), 'attendee');
-    const booking = await createBooking(repository, user.id, request.body);
+    const booking = await createBooking(repository, user.id, request.body, {
+      clock,
+      bookingHoldTimeMs,
+    });
     sendJson(response, 201, booking);
   });
 
   router.add('GET', '/api/bookings', async (request, response) => {
     const user = requireRole(await requireUser(request, repository), 'attendee');
-    sendJson(response, 200, await listBookings(repository, user.id));
+    sendJson(response, 200, await listBookings(repository, user.id, { clock }));
   });
 
   router.add('GET', '/api/bookings/:reference', async (request, response, params) => {
     const user = requireRole(await requireUser(request, repository), 'attendee');
-    sendJson(response, 200, await getBooking(repository, user.id, params.reference));
+    sendJson(response, 200, await getBooking(repository, user.id, params.reference, { clock }));
   });
 
   router.add('POST', '/api/bookings/:reference/pay', async (request, response, params) => {
@@ -94,6 +111,7 @@ export function registerApiRoutes(router, { repository, paymentGateway }) {
       user.id,
       params.reference,
       request.body ?? {},
+      { clock, offerTimeMs },
     );
     sendJson(response, 200, booking);
   });
@@ -102,9 +120,34 @@ export function registerApiRoutes(router, { repository, paymentGateway }) {
     const user = requireRole(await requireUser(request, repository), 'attendee');
     const booking = await cancelBooking(
       repository,
+      paymentGateway,
       user.id,
       params.reference,
+      { clock, offerTimeMs },
     );
     sendJson(response, 200, booking);
+  });
+
+  router.add('POST', '/api/waitlist', async (request, response) => {
+    const user = requireRole(await requireUser(request, repository), 'attendee');
+    sendJson(response, 201, await joinWaitlist(repository, user.id, request.body, { clock }));
+  });
+
+  router.add('GET', '/api/waitlist/offers', async (request, response) => {
+    const user = requireRole(await requireUser(request, repository), 'attendee');
+    sendJson(response, 200, await listWaitlistOffers(repository, user.id, {
+      clock,
+      offerTimeMs,
+    }));
+  });
+
+  router.add('POST', '/api/waitlist/offers/:id/accept', async (request, response, params) => {
+    const user = requireRole(await requireUser(request, repository), 'attendee');
+    sendJson(response, 201, await acceptWaitlistOffer(
+      repository,
+      user.id,
+      params.id,
+      { clock, bookingHoldTimeMs, offerTimeMs },
+    ));
   });
 }

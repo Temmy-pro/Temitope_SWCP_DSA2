@@ -4,6 +4,11 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DomainError } from '../domain/errors.js';
+import {
+  BOOKING_HOLD_TIME_MS,
+  WAITLIST_OFFER_TIME_MS,
+} from '../config.js';
+import { systemClock } from '../lib/clock.js';
 import { registerApiRoutes } from './routes.js';
 import { createRouter } from './router.js';
 
@@ -63,7 +68,17 @@ function statusForError(error) {
     if (error.code === 'NOT_FOUND') {
       return 404;
     }
-    if (['INVALID_STATE', 'INVALID_TRANSITION', 'ALREADY_CANCELLED', 'SOLD_OUT'].includes(error.code)) {
+    if ([
+      'INVALID_STATE',
+      'INVALID_TRANSITION',
+      'ALREADY_CANCELLED',
+      'SOLD_OUT',
+      'NOT_SOLD_OUT',
+      'ALREADY_ON_WAITLIST',
+      'OFFER_EXPIRED',
+      'BOOKING_EXPIRED',
+      'EVENT_STARTED',
+    ].includes(error.code)) {
       return 409;
     }
     return 400;
@@ -166,6 +181,9 @@ export function createApp({
   staticDirectory = publicDirectory,
   repository,
   paymentGateway,
+  clock = systemClock,
+  bookingHoldTimeMs = BOOKING_HOLD_TIME_MS,
+  offerTimeMs = WAITLIST_OFFER_TIME_MS,
 } = {}) {
   if ((repository === undefined) !== (paymentGateway === undefined)) {
     throw new TypeError('Both a repository and payment gateway are required to configure API routes.');
@@ -176,7 +194,13 @@ export function createApp({
     sendJson(response, 200, { status: 'ok' });
   });
   if (repository !== undefined) {
-    registerApiRoutes(router, { repository, paymentGateway });
+    registerApiRoutes(router, {
+      repository,
+      paymentGateway,
+      clock,
+      bookingHoldTimeMs,
+      offerTimeMs,
+    });
   }
 
   return async function app(request, response) {

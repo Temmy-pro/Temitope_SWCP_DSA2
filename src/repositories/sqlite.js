@@ -43,6 +43,25 @@ function bookingFromRow(row) {
     unitPriceCents: row.unit_price_cents,
     totalPriceCents: row.total_price_cents,
     status: row.status,
+    createdAt: row.created_at,
+    heldUntil: row.held_until,
+    cancelReason: row.cancel_reason,
+  };
+}
+
+function waitlistEntryFromRow(row) {
+  if (!row) {
+    return undefined;
+  }
+  return {
+    id: row.id,
+    eventId: row.event_id,
+    tierId: row.tier_id,
+    userId: row.user_id,
+    quantity: row.quantity,
+    status: row.status,
+    joinedAt: row.joined_at,
+    offerExpiresAt: row.offer_expires_at,
   };
 }
 
@@ -163,6 +182,15 @@ export class SQLiteRepository {
     return Number(result.changes);
   }
 
+  async releaseSeats(id, quantity) {
+    const result = this.#database.prepare(`
+      UPDATE ticket_tiers
+      SET sold = sold - ?
+      WHERE id = ? AND sold >= ?
+    `).run(quantity, id, quantity);
+    return Number(result.changes);
+  }
+
   async findTierById(id) {
     return tierFromRow(this.#database.prepare(
       'SELECT * FROM ticket_tiers WHERE id = ?',
@@ -182,9 +210,9 @@ export class SQLiteRepository {
     this.#database.prepare(`
       INSERT INTO bookings (
         id, reference, event_id, tier_id, user_id, attendee_name,
-        quantity, unit_price_cents, total_price_cents, status
+        quantity, unit_price_cents, total_price_cents, status, created_at, held_until
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         reference = excluded.reference,
         event_id = excluded.event_id,
@@ -194,7 +222,9 @@ export class SQLiteRepository {
         quantity = excluded.quantity,
         unit_price_cents = excluded.unit_price_cents,
         total_price_cents = excluded.total_price_cents,
-        status = excluded.status
+        status = excluded.status,
+        created_at = excluded.created_at,
+        held_until = excluded.held_until
     `).run(
       booking.id,
       booking.reference,
@@ -206,6 +236,8 @@ export class SQLiteRepository {
       booking.unitPriceCents,
       booking.totalPriceCents,
       booking.status,
+      booking.createdAt ?? null,
+      booking.heldUntil ?? null,
     );
     return bookingFromRow(this.#database.prepare(
       'SELECT * FROM bookings WHERE id = ?',
@@ -218,9 +250,210 @@ export class SQLiteRepository {
     ).get(reference));
   }
 
+  async compareAndSetBookingStatus(
+    reference,
+    expectedStatus,
+    nextStatus,
+    { cancelReason } = {},
+  ) {
+    const result = this.#database.prepare(`
+      UPDATE bookings SET status = ?, cancel_reason = COALESCE(?, cancel_reason)
+      WHERE reference = ? AND status = ?
+    `).run(nextStatus, cancelReason ?? null, reference, expectedStatus);
+    return Number(result.changes);
+  }
+
+  async listBookings() {
+    return this.#database.prepare(
+      'SELECT * FROM bookings ORDER BY rowid',
+    ).all().map(bookingFromRow);
+  }
+
   async listBookingsByUserId(userId) {
     return this.#database.prepare(
       'SELECT * FROM bookings WHERE user_id = ? ORDER BY rowid DESC',
     ).all(userId).map(bookingFromRow);
+  }
+
+  async joinWaitlist(entry) {
+    this.#database.exec('BEGIN IMMEDIATE');
+    try {
+      const tier = this.#database.prepare(
+        'SELECT capacity, sold FROM ticket_tiers WHERE id = ? AND event_id = ?',
+      ).get(entry.tierId, entry.eventId);
+      if (!tier || tier.sold < tier.capacity) {
+        this.#database.exec('COMMIT');
+        return { code: 'NOT_SOLD_OUT' };
+      }
+      const existing = this.#database.prepare(`
+        SELECT id FROM waitlist_entries
+        WHERE tier_id = ? AND user_id = ? AND status IN ('waiting', 'offered')
+      `).get(entry.tierId, entry.userId);
+      if (existing) {
+        this.#database.exec('COMMIT');
+        return { code: 'ALREADY_ON_WAITLIST' };
+      }
+      this.#database.prepare(`
+        INSERT INTO waitlist_entries
+          (id, event_id, tier_id, user_id, quantity, status, joined_at)
+        VALUES (?, ?, ?, ?, ?, 'waiting', ?)
+      `).run(
+        entry.id,
+        entry.eventId,
+        entry.tierId,
+        entry.userId,
+        entry.quantity,
+        entry.joinedAt,
+      );
+      this.#database.exec('COMMIT');
+      return { entry };
+    } catch (error) {
+      this.#database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async listWaitlistByTier(tierId) {
+    return this.#database.prepare(`
+      SELECT * FROM waitlist_entries
+      WHERE tier_id = ? AND status = 'waiting'
+      ORDER BY joined_at, rowid
+    `).all(tierId).map(waitlistEntryFromRow);
+  }
+
+  async claimWaitlistOffer(id, expiresAt) {
+    this.#database.exec('BEGIN IMMEDIATE');
+    try {
+      const entry = this.#database.prepare(
+        "SELECT * FROM waitlist_entries WHERE id = ? AND status = 'waiting'",
+      ).get(id);
+      if (!entry) {
+        this.#database.exec('COMMIT');
+        return 0;
+      }
+      const reserved = this.#database.prepare(`
+        UPDATE ticket_tiers
+        SET sold = sold + ?
+        WHERE id = ? AND sold + ? <= capacity
+      `).run(entry.quantity, entry.tier_id, entry.quantity);
+      if (Number(reserved.changes) !== 1) {
+        this.#database.exec('COMMIT');
+        return 0;
+      }
+      const offered = this.#database.prepare(`
+        UPDATE waitlist_entries
+        SET status = 'offered', offer_expires_at = ?
+        WHERE id = ? AND status = 'waiting'
+      `).run(expiresAt, id);
+      if (Number(offered.changes) !== 1) {
+        throw new Error('Waitlist entry changed while its offer was being created.');
+      }
+      this.#database.exec('COMMIT');
+      return 1;
+    } catch (error) {
+      this.#database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async findWaitlistEntry(id) {
+    return waitlistEntryFromRow(this.#database.prepare(
+      'SELECT * FROM waitlist_entries WHERE id = ?',
+    ).get(id));
+  }
+
+  async listWaitlistOffersForUser(userId) {
+    return this.#database.prepare(`
+      SELECT * FROM waitlist_entries
+      WHERE user_id = ? AND status = 'offered'
+      ORDER BY offer_expires_at, joined_at
+    `).all(userId).map(waitlistEntryFromRow);
+  }
+
+  async listExpiredWaitlistOffers(now) {
+    return this.#database.prepare(`
+      SELECT id FROM waitlist_entries
+      WHERE status = 'offered' AND offer_expires_at <= ?
+      ORDER BY offer_expires_at
+    `).all(now).map((row) => row.id);
+  }
+
+  async expireWaitlistOffer(id, now) {
+    this.#database.exec('BEGIN IMMEDIATE');
+    try {
+      const entry = this.#database.prepare(`
+        SELECT * FROM waitlist_entries
+        WHERE id = ? AND status = 'offered' AND offer_expires_at <= ?
+      `).get(id, now);
+      if (!entry) {
+        this.#database.exec('COMMIT');
+        return 0;
+      }
+      const expired = this.#database.prepare(`
+        UPDATE waitlist_entries SET status = 'expired'
+        WHERE id = ? AND status = 'offered' AND offer_expires_at <= ?
+      `).run(id, now);
+      if (Number(expired.changes) !== 1) {
+        this.#database.exec('COMMIT');
+        return 0;
+      }
+      const released = this.#database.prepare(`
+        UPDATE ticket_tiers SET sold = sold - ?
+        WHERE id = ? AND sold >= ?
+      `).run(entry.quantity, entry.tier_id, entry.quantity);
+      if (Number(released.changes) !== 1) {
+        throw new Error('The expired waitlist offer did not have its reserved seats.');
+      }
+      this.#database.exec('COMMIT');
+      return 1;
+    } catch (error) {
+      this.#database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  async acceptWaitlistOffer(id, userId, booking, now) {
+    this.#database.exec('BEGIN IMMEDIATE');
+    try {
+      const entry = this.#database.prepare(`
+        SELECT id FROM waitlist_entries
+        WHERE id = ? AND user_id = ? AND status = 'offered' AND offer_expires_at > ?
+      `).get(id, userId, now);
+      if (!entry) {
+        this.#database.exec('COMMIT');
+        return 0;
+      }
+      this.#database.prepare(`
+        INSERT INTO bookings (
+          id, reference, event_id, tier_id, user_id, attendee_name,
+          quantity, unit_price_cents, total_price_cents, status, created_at, held_until
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        booking.id,
+        booking.reference,
+        booking.eventId,
+        booking.tierId,
+        booking.userId,
+        booking.attendeeName,
+        booking.quantity,
+        booking.unitPriceCents,
+        booking.totalPriceCents,
+        booking.status,
+        booking.createdAt,
+        booking.heldUntil,
+      );
+      const accepted = this.#database.prepare(`
+        UPDATE waitlist_entries SET status = 'accepted'
+        WHERE id = ? AND user_id = ? AND status = 'offered' AND offer_expires_at > ?
+      `).run(id, userId, now);
+      if (Number(accepted.changes) !== 1) {
+        throw new Error('Waitlist offer changed while it was being accepted.');
+      }
+      this.#database.exec('COMMIT');
+      return 1;
+    } catch (error) {
+      this.#database.exec('ROLLBACK');
+      throw error;
+    }
   }
 }
