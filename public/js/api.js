@@ -82,6 +82,13 @@ export function acceptWaitlistOffer(offerId) {
   });
 }
 
+export function checkIn(eventId, ticketCode) {
+  return request('/api/checkin', {
+    method: 'POST',
+    body: { eventId, ticketCode },
+  });
+}
+
 export function listMyBookings() {
   return request('/api/bookings');
 }

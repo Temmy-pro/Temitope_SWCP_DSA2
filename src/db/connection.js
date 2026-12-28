@@ -40,5 +40,8 @@ export function createDatabase(databasePath = defaultDatabasePath) {
   if (!bookingColumns.has('cancel_reason')) {
     database.exec('ALTER TABLE bookings ADD COLUMN cancel_reason TEXT');
   }
+  if (!bookingColumns.has('checked_in_at')) {
+    database.exec('ALTER TABLE bookings ADD COLUMN checked_in_at TEXT');
+  }
   return database;
 }

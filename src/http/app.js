@@ -9,6 +9,8 @@ import {
   WAITLIST_OFFER_TIME_MS,
 } from '../config.js';
 import { systemClock } from '../lib/clock.js';
+import { createRateLimiter } from '../lib/rateLimit.js';
+import { setSecurityHeaders } from './securityHeaders.js';
 import { registerApiRoutes } from './routes.js';
 import { createRouter } from './router.js';
 
@@ -41,8 +43,14 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-function sendError(response, status, code, message) {
-  sendJson(response, status, { error: { code, message } });
+function sendError(response, status, code, message, details) {
+  sendJson(response, status, {
+    error: {
+      code,
+      message,
+      ...(details === undefined ? {} : { details }),
+    },
+  });
 }
 
 function statusForError(error) {
@@ -78,8 +86,14 @@ function statusForError(error) {
       'OFFER_EXPIRED',
       'BOOKING_EXPIRED',
       'EVENT_STARTED',
+      'WRONG_EVENT',
+      'DUPLICATE_CHECKIN',
+      'TICKET_NOT_ACTIVE',
     ].includes(error.code)) {
       return 409;
+    }
+    if (error.code === 'TICKET_TOKEN_CONFIGURATION' || error.code === 'AUTH_CONFIGURATION') {
+      return 500;
     }
     return 400;
   }
@@ -184,6 +198,8 @@ export function createApp({
   clock = systemClock,
   bookingHoldTimeMs = BOOKING_HOLD_TIME_MS,
   offerTimeMs = WAITLIST_OFFER_TIME_MS,
+  loginRateLimiter = createRateLimiter({ limit: 10, windowMs: 15 * 60 * 1000 }),
+  checkInRateLimiter = createRateLimiter({ limit: 30, windowMs: 5 * 60 * 1000 }),
 } = {}) {
   if ((repository === undefined) !== (paymentGateway === undefined)) {
     throw new TypeError('Both a repository and payment gateway are required to configure API routes.');
@@ -204,9 +220,23 @@ export function createApp({
   }
 
   return async function app(request, response) {
+    setSecurityHeaders(response);
     try {
-      request.body = await readJsonBody(request);
       const pathname = new URL(request.url, 'http://localhost').pathname;
+      const limiter = request.method === 'POST' && pathname === '/api/auth/login'
+        ? loginRateLimiter
+        : request.method === 'POST' && pathname === '/api/checkin'
+          ? checkInRateLimiter
+          : undefined;
+      if (limiter) {
+        const decision = limiter(request.socket.remoteAddress ?? 'unknown');
+        if (!decision.allowed) {
+          response.setHeader('retry-after', String(decision.retryAfterSeconds));
+          sendError(response, 429, 'RATE_LIMITED', 'Too many attempts. Try again later.');
+          return;
+        }
+      }
+      request.body = await readJsonBody(request);
       const route = router.match(request.method, pathname);
       if (route) {
         await route.handler(request, response, route.params);
@@ -222,7 +252,7 @@ export function createApp({
       if (status === 500) {
         sendError(response, status, 'INTERNAL_ERROR', 'An unexpected server error occurred.');
       } else {
-        sendError(response, status, error.code, error.message);
+        sendError(response, status, error.code, error.message, error.details);
       }
     }
   };

@@ -14,6 +14,7 @@ import {
   payBooking,
 } from '../services/bookingService.js';
 import { requireRole, requireUser } from './guards.js';
+import { checkInBooking } from '../services/checkinService.js';
 import { registerAuthRoutes } from '../routes/auth.js';
 import {
   acceptWaitlistOffer,
@@ -148,6 +149,15 @@ export function registerApiRoutes(
       user.id,
       params.id,
       { clock, bookingHoldTimeMs, offerTimeMs },
+    ));
+  });
+
+  router.add('POST', '/api/checkin', async (request, response) => {
+    requireRole(await requireUser(request, repository), 'staff');
+    sendJson(response, 200, await checkInBooking(
+      repository,
+      request.body ?? {},
+      { clock },
     ));
   });
 }

@@ -126,6 +126,7 @@ label {
 
 input,
 select,
+textarea,
 button,
 .button {
   min-height: 42px;
@@ -135,7 +136,8 @@ button,
 }
 
 input,
-select {
+select,
+textarea {
   width: 100%;
   border: 1px solid #aeb8c7;
   background: var(--surface);
@@ -240,6 +242,14 @@ button:disabled {
 .success {
   color: var(--success);
   font-weight: 700;
+}
+
+.ticket-qr {
+  width: min(220px, 100%);
+  height: auto;
+  align-self: flex-start;
+  margin: 12px 0;
+  image-rendering: pixelated;
 }
 
 @media (max-width: 800px) {
