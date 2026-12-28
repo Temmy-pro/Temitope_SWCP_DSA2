@@ -26,7 +26,8 @@
         "properties": {
           "email": { "type": "string", "format": "email" },
           "password": { "type": "string", "minLength": 8 },
-          "role": { "type": "string", "enum": ["attendee", "organizer", "staff"] }
+          "role": { "type": "string", "enum": ["attendee", "organizer", "staff"] },
+          "staffSignupSecret": { "type": "string", "description": "Required for staff account invitations" }
         }
       },
       "ErrorResponse": {
@@ -270,6 +271,33 @@
           "201": { "description": "Pending booking created from the held seats" },
           "404": { "description": "Offer not found" },
           "409": { "description": "Offer expired or was already used" }
+        }
+      }
+    },
+    "/api/checkin": {
+      "post": {
+        "summary": "Check in a paid ticket (staff only)",
+        "security": [{ "BearerAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["eventId", "ticketCode"],
+                "properties": {
+                  "eventId": { "type": "string" },
+                  "ticketCode": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Ticket checked in" },
+          "400": { "description": "Ticket code is invalid" },
+          "403": { "description": "Staff role required" },
+          "409": { "description": "Wrong event, inactive ticket or duplicate scan" }
         }
       }
     }

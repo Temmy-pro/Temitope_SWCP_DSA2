@@ -133,6 +133,7 @@ Follow the "Done when" list in [docs/build-1.md](docs/build-1.md). Work on a bra
 - [docs/milestones.md](docs/milestones.md): the nine Builds at a glance, with a glossary.
 - [docs/build-1.md](docs/build-1.md) to [docs/build-9.md](docs/build-9.md): one file per Build, with its deliverables and its user stories with acceptance criteria.
 - [docs/user-stories.md](docs/user-stories.md): the product backlog and the definition of done.
+- [docs/security-checklist.md](security-checklist.md): Build 9 security controls and setup.
 
 ## Rules of the road
 

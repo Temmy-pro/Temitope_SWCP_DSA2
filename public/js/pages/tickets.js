@@ -7,6 +7,7 @@ import {
 } from '../api.js';
 import { clearSession } from '../session.js';
 import { el, formatPrice } from '../ui.js';
+import qrcode from '../qr.js';
 
 const list = document.querySelector('#ticket-list');
 const offersList = document.querySelector('#waitlist-offers');
@@ -26,6 +27,16 @@ function renderBooking(booking) {
     el('p', { text: `${booking.quantity} ticket${booking.quantity === 1 ? '' : 's'} · ${booking.status}` }),
     el('p', { className: 'price', text: formatPrice(booking.totalPriceCents) }),
   ]);
+  if (booking.status === 'paid' && typeof booking.ticketCode === 'string') {
+    const qr = qrcode(0, 'M');
+    qr.addData(booking.ticketCode);
+    qr.make();
+    card.append(el('img', {
+      className: 'ticket-qr',
+      src: qr.createDataURL(5, 4),
+      alt: `QR code for booking ${booking.reference}`,
+    }));
+  }
   if (booking.status === 'pending') {
     const payButton = el('button', { type: 'button', text: 'Pay now' });
     payButton.addEventListener('click', async () => {

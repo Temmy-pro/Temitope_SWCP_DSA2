@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { DomainError } from '../domain/errors.js';
 import { newId } from '../domain/ids.js';
 import { hashPassword, verifyPassword } from '../lib/password.js';
@@ -33,6 +34,23 @@ function requireCredentials(details) {
   return { email, password: details.password };
 }
 
+function requireStaffInvitation(suppliedSecret) {
+  const expectedSecret = process.env.STAFF_SIGNUP_SECRET;
+  if (typeof expectedSecret !== 'string' || expectedSecret.length < 32) {
+    throw new DomainError(
+      'Staff signup is not configured.',
+      'AUTH_CONFIGURATION',
+    );
+  }
+  const supplied = typeof suppliedSecret === 'string'
+    ? Buffer.from(suppliedSecret)
+    : Buffer.alloc(0);
+  const expected = Buffer.from(expectedSecret);
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    throw new DomainError('A valid staff invitation is required.', 'FORBIDDEN');
+  }
+}
+
 export async function signup(repository, details) {
   const { email, password } = requireCredentials(details);
   if (password.length < 8) {
@@ -41,6 +59,9 @@ export async function signup(repository, details) {
   const role = details.role ?? 'attendee';
   if (typeof role !== 'string' || !ALLOWED_ROLES.has(role)) {
     throw new DomainError('Role must be attendee, organizer or staff.', 'VALIDATION');
+  }
+  if (role === 'staff') {
+    requireStaffInvitation(details.staffSignupSecret);
   }
 
   const user = {

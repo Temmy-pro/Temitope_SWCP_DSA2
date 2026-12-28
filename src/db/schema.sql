@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS bookings (
   created_at TEXT,
   held_until TEXT,
   cancel_reason TEXT,
+  checked_in_at TEXT,
   CHECK (total_price_cents = unit_price_cents * quantity),
   FOREIGN KEY (tier_id, event_id) REFERENCES ticket_tiers(id, event_id)
 );

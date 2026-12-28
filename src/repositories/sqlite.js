@@ -46,6 +46,7 @@ function bookingFromRow(row) {
     createdAt: row.created_at,
     heldUntil: row.held_until,
     cancelReason: row.cancel_reason,
+    checkedInAt: row.checked_in_at,
   };
 }
 
@@ -248,6 +249,15 @@ export class SQLiteRepository {
     return bookingFromRow(this.#database.prepare(
       'SELECT * FROM bookings WHERE reference = ?',
     ).get(reference));
+  }
+
+  async checkInBooking(reference, eventId, checkedInAt) {
+    return bookingFromRow(this.#database.prepare(`
+      UPDATE bookings
+      SET status = 'checked_in', checked_in_at = ?
+      WHERE reference = ? AND event_id = ? AND status = 'paid'
+      RETURNING *
+    `).get(checkedInAt, reference, eventId));
   }
 
   async compareAndSetBookingStatus(

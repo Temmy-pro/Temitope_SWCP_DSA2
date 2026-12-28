@@ -3,6 +3,7 @@ import { assertTransition } from '../domain/bookingStateMachine.js';
 import { calculateRefund } from '../domain/refundPolicy.js';
 import { newId, newReference } from '../domain/ids.js';
 import { systemClock } from '../lib/clock.js';
+import { signTicketToken } from '../lib/ticketToken.js';
 import { BOOKING_HOLD_TIME_MS, WAITLIST_OFFER_TIME_MS } from '../config.js';
 import { requireInteger, requireRecord, requireText } from './validation.js';
 import { releaseSeatsAndOffer } from './seatService.js';
@@ -46,13 +47,17 @@ async function addRefundPreview(repository, booking, clock) {
   if (booking.status !== 'paid') {
     return booking;
   }
+  const withTicketCode = {
+    ...booking,
+    ticketCode: signTicketToken(booking.reference, { now: clock.now().getTime() }),
+  };
   const event = await repository.findEventById(booking.eventId);
   if (!event) {
     throw new DomainError('The booking event was not found.', 'NOT_FOUND');
   }
   try {
     return {
-      ...booking,
+      ...withTicketCode,
       refundCents: calculateRefund({
         amountCents: booking.totalPriceCents,
         startsAt: event.date,
@@ -61,7 +66,7 @@ async function addRefundPreview(repository, booking, clock) {
     };
   } catch (error) {
     if (error.code === 'EVENT_STARTED') {
-      return { ...booking, refundCents: null };
+      return { ...withTicketCode, refundCents: null };
     }
     throw error;
   }

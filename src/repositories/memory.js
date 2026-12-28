@@ -90,6 +90,17 @@ export class MemoryRepository {
     return copy(id === undefined ? undefined : this.#bookings.get(id));
   }
 
+  async checkInBooking(reference, eventId, checkedInAt) {
+    const id = this.#bookingsByReference.get(reference);
+    const booking = id === undefined ? undefined : this.#bookings.get(id);
+    if (!booking || booking.eventId !== eventId || booking.status !== 'paid') {
+      return undefined;
+    }
+    booking.status = 'checked_in';
+    booking.checkedInAt = checkedInAt;
+    return copy(booking);
+  }
+
   async compareAndSetBookingStatus(
     reference,
     expectedStatus,
